@@ -24,6 +24,15 @@
   const cashInput = $("[data-cash]");
   const changeEl = $("[data-change]");
   const bar = document.querySelector("[data-bar]");
+  const discountTypeEl = $("[data-discount-type]");
+  const discountValueEl = $("[data-discount-value]");
+  const subtotalEl = $("[data-subtotal]");
+  const discountRow = $("[data-discount-row]");
+  const discountEl = $("[data-discount]");
+  const serviceEl = $("[data-service]");
+  const taxEl = $("[data-tax]");
+  const servicePct = Number(root.dataset.servicePercent) || 0;
+  const taxPct = Number(root.dataset.taxPercent) || 0;
 
   // Katalog dibaca dari tombol menu di halaman (id -> info produk)
   const catalog = new Map(
@@ -117,19 +126,55 @@
 
   const paymentMethod = () => root.querySelector('input[name="payment_method"]:checked')?.value;
 
-  function render() {
-    let total = 0, count = 0;
-    list.replaceChildren();
+  function computeTotals() {
+    let subtotal = 0;
+    let count = 0;
     for (const [id, qty] of cart) {
-      list.append(cartLine(id, qty));
-      total += catalog.get(id).price * qty;
+      subtotal += catalog.get(id).price * qty;
       count += qty;
     }
+
+    const dtype = discountTypeEl?.value ?? "";
+    const rawValue = (discountValueEl?.value ?? "").trim();
+    // Sama seperti validasi server: hanya angka bulat yang diterima.
+    const dval = /^[0-9]+$/.test(rawValue) ? Number(rawValue) : 0;
+
+    let discount = 0;
+    if (dtype === "percent") {
+      discount = Math.floor((subtotal * Math.min(dval, 100) + 50) / 100);
+    } else if (dtype === "fixed") {
+      discount = Math.min(dval, subtotal);
+    }
+
+    const base = subtotal - discount;
+    const service = Math.floor((base * servicePct + 50) / 100);
+    const tax = Math.floor(((base + service) * taxPct + 50) / 100);
+    return { subtotal, discount, service, tax, total: base + service + tax, count };
+  }
+
+  function render() {
+    const { subtotal, discount, service, tax, total, count } = computeTotals();
+
+    list.replaceChildren();
+    for (const [id, qty] of cart) list.append(cartLine(id, qty));
 
     emptyMsg.hidden = cart.size > 0;
     clearBtn.hidden = cart.size === 0;
     totalEl.textContent = rupiah.format(total);
     cartInput.value = JSON.stringify([...cart].map(([id, qty]) => ({ id, qty })));
+
+    if (subtotalEl) subtotalEl.textContent = rupiah.format(subtotal);
+    if (discountRow) discountRow.hidden = discount === 0;
+    if (discountEl) discountEl.textContent = `−${rupiah.format(discount)}`;
+    if (serviceEl) serviceEl.textContent = rupiah.format(service);
+    if (taxEl) taxEl.textContent = rupiah.format(tax);
+
+    // Input nominal diskon hanya aktif saat jenis diskon dipilih
+    if (discountValueEl && discountTypeEl) {
+      const aktif = discountTypeEl.value !== "";
+      discountValueEl.disabled = !aktif;
+      if (!aktif) discountValueEl.value = "";
+    }
 
     // Lencana jumlah di tiap menu
     for (const t of tiles) {
@@ -179,18 +224,16 @@
     if (e.target.closest("[data-clear]")) { cart.clear(); render(); return; }
 
     if (e.target.closest("[data-exact]")) {
-      let total = 0;
-      for (const [id, qty] of cart) total += catalog.get(id).price * qty;
-      cashInput.value = total || "";
+      cashInput.value = computeTotals().total || "";
       render();
     }
   });
 
   root.addEventListener("input", (e) => {
-    if (e.target === cashInput) render();
+    if (e.target === cashInput || e.target === discountValueEl) render();
   });
   root.addEventListener("change", (e) => {
-    if (e.target.name === "payment_method") render();
+    if (e.target.name === "payment_method" || e.target === discountTypeEl) render();
   });
 
   form.addEventListener("submit", (e) => {

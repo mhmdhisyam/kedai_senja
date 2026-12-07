@@ -65,10 +65,27 @@ class Order(models.Model):
         QRIS = "qris", "QRIS"
         CARD = "card", "Kartu"
 
+    class DiscountType(models.TextChoices):
+        NONE = "", "Tidak ada"
+        PERCENT = "percent", "Persen (%)"
+        FIXED = "fixed", "Rupiah (Rp)"
+
     customer_name = models.CharField("Nama / nomor meja", max_length=80, blank=True)
     payment_method = models.CharField(
         "Pembayaran", max_length=10, choices=Payment.choices, default=Payment.CASH
     )
+    # Rincian harga disimpan sebagai snapshot agar struk lama tidak berubah
+    # ketika persentase service/pajak di pengaturan diubah.
+    subtotal = models.PositiveIntegerField("Subtotal", default=0)
+    discount_type = models.CharField(
+        "Jenis diskon", max_length=10, choices=DiscountType.choices, blank=True, default=""
+    )
+    discount_value = models.PositiveIntegerField("Nilai diskon", default=0)
+    discount_amount = models.PositiveIntegerField("Potongan", default=0)
+    service_percent = models.PositiveIntegerField("Service (%)", default=0)
+    service_amount = models.PositiveIntegerField("Service", default=0)
+    tax_percent = models.PositiveIntegerField("Pajak (%)", default=0)
+    tax_amount = models.PositiveIntegerField("Pajak", default=0)
     total = models.PositiveIntegerField(default=0)
     cash_received = models.PositiveIntegerField("Uang diterima", null=True, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PAID)
@@ -93,6 +110,56 @@ class Order(models.Model):
     @property
     def number(self):
         return f"#{self.pk:04d}"
+
+    @staticmethod
+    def _percent_of(amount, percent):
+        """Persentase dengan pembulatan setengah ke atas, dalam rupiah bulat."""
+        return (int(amount) * max(int(percent), 0) + 50) // 100
+
+    @classmethod
+    def price_order(
+        cls,
+        subtotal,
+        discount_type="",
+        discount_value=0,
+        service_percent=0,
+        tax_percent=0,
+    ):
+        """Hitung rincian harga pesanan.
+
+        Urutan: diskon dulu, lalu service dari subtotal setelah diskon, lalu
+        pajak dari (subtotal setelah diskon + service). Selalu dipanggil di
+        server agar angka dari browser tidak bisa dipercaya.
+        """
+        subtotal = max(int(subtotal or 0), 0)
+        discount_type = discount_type if discount_type in cls.DiscountType.values else ""
+        discount_value = max(int(discount_value or 0), 0)
+        service_percent = min(max(int(service_percent or 0), 0), 100)
+        tax_percent = min(max(int(tax_percent or 0), 0), 100)
+
+        if discount_type == cls.DiscountType.PERCENT:
+            discount_value = min(discount_value, 100)
+            discount_amount = cls._percent_of(subtotal, discount_value)
+        elif discount_type == cls.DiscountType.FIXED:
+            discount_amount = min(discount_value, subtotal)
+        else:
+            discount_amount = 0
+
+        base = subtotal - discount_amount
+        service_amount = cls._percent_of(base, service_percent)
+        tax_amount = cls._percent_of(base + service_amount, tax_percent)
+
+        return {
+            "subtotal": subtotal,
+            "discount_type": discount_type,
+            "discount_value": discount_value,
+            "discount_amount": discount_amount,
+            "service_percent": service_percent,
+            "service_amount": service_amount,
+            "tax_percent": tax_percent,
+            "tax_amount": tax_amount,
+            "total": base + service_amount + tax_amount,
+        }
 
     @property
     def change(self):

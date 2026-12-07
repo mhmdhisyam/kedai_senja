@@ -29,4 +29,5 @@ class OrderAdmin(admin.ModelAdmin):
     list_display = ("number", "created_at", "customer_name", "payment_method", "total", "status", "cashier")
     list_filter = ("status", "payment_method")
     date_hierarchy = "created_at"
+    readonly_fields = ("subtotal", "discount_amount", "service_amount", "tax_amount", "total")
     inlines = [OrderItemInline]

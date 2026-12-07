@@ -36,6 +36,19 @@
     </table>
 
     <dl class="receipt__sum">
+      <div><dt>Subtotal</dt><dd>{{ order.subtotal|rupiah }}</dd></div>
+      {% if order.discount_amount %}
+        <div>
+          <dt>Diskon{% if order.discount_type == "percent" %} ({{ order.discount_value }}%){% endif %}</dt>
+          <dd>−{{ order.discount_amount|rupiah }}</dd>
+        </div>
+      {% endif %}
+      {% if order.service_amount %}
+        <div><dt>Service ({{ order.service_percent }}%)</dt><dd>{{ order.service_amount|rupiah }}</dd></div>
+      {% endif %}
+      {% if order.tax_amount %}
+        <div><dt>Pajak ({{ order.tax_percent }}%)</dt><dd>{{ order.tax_amount|rupiah }}</dd></div>
+      {% endif %}
       <div class="receipt__total"><dt>Total</dt><dd>{{ order.total|rupiah }}</dd></div>
       <div><dt>Pembayaran</dt><dd>{{ order.get_payment_method_display }}</dd></div>
       {% if order.cash_received is not None %}

@@ -14,7 +14,7 @@
   {% with url=request.resolver_match.url_name %}
   <header class="topbar">
     <div class="topbar__inner">
-      <a class="brand" href="{% url 'menu:menu_list' %}">
+      <a class="brand" href="{% url 'menu:dashboard' %}">
         <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true">
           <path d="M5 11h17v7a8 8 0 0 1-8 8h-1a8 8 0 0 1-8-8v-7z" fill="currentColor"/>
           <path d="M22 13h2.5a3.5 3.5 0 0 1 0 7H21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
@@ -24,10 +24,12 @@
       </a>
       {% if user.is_authenticated %}
       <nav class="nav" aria-label="Navigasi utama">
+        <a href="{% url 'menu:dashboard' %}" {% if url == "dashboard" %}aria-current="page"{% endif %}>Dasbor</a>
         <a href="{% url 'menu:pos' %}" {% if url == "pos" %}aria-current="page"{% endif %}>Kasir</a>
         <a href="{% url 'menu:order_list' %}" {% if url|slice:":6" == "order_" %}aria-current="page"{% endif %}>Pesanan</a>
         <a href="{% url 'menu:menu_list' %}" {% if url|slice:":5" == "menu_" %}aria-current="page"{% endif %}>Menu</a>
         <a href="{% url 'menu:category_list' %}" {% if url|slice:":9" == "category_" %}aria-current="page"{% endif %}>Kategori</a>
+        <a href="{% url 'menu:report' %}" {% if url == "report" %}aria-current="page"{% endif %}>Laporan</a>
       </nav>
       <form class="account" method="post" action="{% url 'menu:logout' %}">
         {% csrf_token %}

@@ -81,8 +81,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Login ---------------------------------------------------------------
 LOGIN_URL = "menu:login"
-LOGIN_REDIRECT_URL = "menu:pos"
+LOGIN_REDIRECT_URL = "menu:dashboard"
 LOGOUT_REDIRECT_URL = "menu:login"
+
+# --- Pajak & service -------------------------------------------------------
+# Default 0% supaya perilaku kasir tidak berubah sampai diaktifkan lewat env.
+CAFE_SERVICE_PERCENT = min(max(int(os.environ.get("CAFE_SERVICE_PERCENT", "0")), 0), 100)
+CAFE_TAX_PERCENT = min(max(int(os.environ.get("CAFE_TAX_PERCENT", "0")), 0), 100)
 
 # Class CSS untuk pesan (messages) -> dipakai oleh toast di frontend
 from django.contrib.messages import constants as message_constants  # noqa: E402

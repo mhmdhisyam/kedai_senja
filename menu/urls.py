@@ -23,8 +23,13 @@ urlpatterns = [
     path("pesanan/", views.OrderListView.as_view(), name="order_list"),
     path("pesanan/<int:pk>/", views.OrderDetailView.as_view(), name="order_detail"),
     path("pesanan/<int:pk>/batal/", views.OrderCancelView.as_view(), name="order_cancel"),
+    # Dasbor & laporan
+    path("", views.DashboardView.as_view(), name="dashboard"),
+    path("laporan/", views.ReportView.as_view(), name="report"),
+    path("laporan/export/pesanan.csv", views.export_orders_csv, name="export_orders"),
+    path("laporan/export/item.csv", views.export_items_csv, name="export_items"),
     # Menu
-    path("", views.MenuListView.as_view(), name="menu_list"),
+    path("menu/", views.MenuListView.as_view(), name="menu_list"),
     path("menu/tambah/", views.MenuCreateView.as_view(), name="menu_create"),
     path("menu/<int:pk>/ubah/", views.MenuUpdateView.as_view(), name="menu_update"),
     path("menu/<int:pk>/hapus/", views.MenuDeleteView.as_view(), name="menu_delete"),

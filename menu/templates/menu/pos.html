@@ -11,7 +11,7 @@
   </div>
 </section>
 
-<div class="pos" data-pos>
+<div class="pos" data-pos data-service-percent="{{ service_percent }}" data-tax-percent="{{ tax_percent }}">
   <section aria-label="Pilih menu">
     {% if items %}
     <div class="pos__tools">
@@ -74,6 +74,20 @@
         <input class="input" id="customer_name" name="customer_name" maxlength="80" placeholder="Contoh: Meja 4 / Budi">
       </div>
 
+      <div class="field">
+        <label for="discount_type">Diskon</label>
+        <div class="discount-row">
+          <select class="input" id="discount_type" name="discount_type" data-discount-type>
+            {% for value, label in discount_types %}
+              <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+          <input class="input" id="discount_value" name="discount_value" type="number"
+                 min="0" step="1" inputmode="numeric" placeholder="0"
+                 data-discount-value disabled>
+        </div>
+      </div>
+
       <fieldset class="pay">
         <legend>Pembayaran</legend>
         {% for value, label in payments %}
@@ -93,10 +107,20 @@
         <p class="hint" data-change aria-live="polite">&nbsp;</p>
       </div>
 
-      <div class="cart__total">
-        <span>Total</span>
-        <strong data-total>Rp 0</strong>
-      </div>
+      <dl class="cart__sum">
+        <div><dt>Subtotal</dt><dd data-subtotal>Rp 0</dd></div>
+        <div data-discount-row hidden><dt>Diskon</dt><dd data-discount>−Rp 0</dd></div>
+        {% if service_percent %}
+          <div><dt>Service ({{ service_percent }}%)</dt><dd data-service>Rp 0</dd></div>
+        {% endif %}
+        {% if tax_percent %}
+          <div><dt>Pajak ({{ tax_percent }}%)</dt><dd data-tax>Rp 0</dd></div>
+        {% endif %}
+        <div class="cart__total">
+          <dt>Total</dt>
+          <dd><strong data-total>Rp 0</strong></dd>
+        </div>
+      </dl>
 
       <button class="btn btn--primary btn--block btn--lg" type="submit" data-submit disabled>Bayar dan simpan</button>
     </form>

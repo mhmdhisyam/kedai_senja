@@ -1,18 +1,38 @@
+import csv
 import json
-from datetime import date
+from datetime import date, timedelta
 
+from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.messages.views import SuccessMessageMixin
 from django.db import transaction
-from django.db.models import Avg, Count, F, ProtectedError, Q, Sum
-from django.http import JsonResponse
+from django.db.models import (
+    Avg,
+    Count,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    ProtectedError,
+    Q,
+    Sum,
+)
+from django.db.models.functions import ExtractHour, TruncDate
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views import View
 from django.views.decorators.http import require_POST
-from django.views.generic import CreateView, DeleteView, DetailView, ListView, UpdateView
+from django.views.generic import (
+    CreateView,
+    DeleteView,
+    DetailView,
+    ListView,
+    TemplateView,
+    UpdateView,
+)
 
 from .forms import CategoryForm, MenuItemForm
 from .models import Category, MenuItem, Order, OrderItem
@@ -181,7 +201,14 @@ class PosView(LoginRequiredMixin, View):
         return render(
             request,
             self.template_name,
-            {"items": items, "categories": categories, "payments": Order.Payment.choices},
+            {
+                "items": items,
+                "categories": categories,
+                "payments": Order.Payment.choices,
+                "discount_types": Order.DiscountType.choices,
+                "service_percent": settings.CAFE_SERVICE_PERCENT,
+                "tax_percent": settings.CAFE_TAX_PERCENT,
+            },
         )
 
     def post(self, request):
@@ -208,11 +235,17 @@ class PosView(LoginRequiredMixin, View):
         cash_raw = request.POST.get("cash_received", "").strip()
         cash = int(cash_raw) if cash_raw.isdigit() else None
 
+        discount_type = request.POST.get("discount_type", "")
+        if discount_type not in Order.DiscountType.values:
+            discount_type = ""
+        discount_raw = request.POST.get("discount_value", "").strip()
+        discount_value = int(discount_raw) if discount_raw.isdigit() else 0
+
         # 2) Harga & stok SELALU dihitung ulang di server (jangan percaya angka dari browser)
         try:
             with transaction.atomic():
                 menu = {m.pk: m for m in MenuItem.objects.select_for_update().filter(pk__in=lines)}
-                total = 0
+                subtotal = 0
                 for pk, qty in lines.items():
                     m = menu.get(pk)
                     if m is None:
@@ -221,17 +254,25 @@ class PosView(LoginRequiredMixin, View):
                         raise OrderError(f"{m.name} sedang tidak dijual.")
                     if qty > m.stock:
                         raise OrderError(f"Stok {m.name} tinggal {m.stock}.")
-                    total += m.price * qty
+                    subtotal += m.price * qty
 
-                if payment == Order.Payment.CASH and cash is not None and cash < total:
+                pricing = Order.price_order(
+                    subtotal,
+                    discount_type=discount_type,
+                    discount_value=discount_value,
+                    service_percent=settings.CAFE_SERVICE_PERCENT,
+                    tax_percent=settings.CAFE_TAX_PERCENT,
+                )
+
+                if payment == Order.Payment.CASH and cash is not None and cash < pricing["total"]:
                     raise OrderError("Uang yang diterima kurang dari total pesanan.")
 
                 order = Order.objects.create(
                     customer_name=customer,
                     payment_method=payment,
-                    total=total,
                     cash_received=cash if payment == Order.Payment.CASH else None,
                     cashier=request.user,
+                    **pricing,
                 )
                 OrderItem.objects.bulk_create(
                     [
@@ -316,3 +357,329 @@ class OrderCancelView(LoginRequiredMixin, View):
                 order.save(update_fields=["status"])
                 messages.success(request, f"Pesanan {order.number} dibatalkan. Stok dikembalikan.")
         return redirect("menu:order_detail", pk=pk)
+
+
+# ============================ DASBOR ========================================
+def _safe_days(raw):
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        return 7
+    return days if days in (7, 30) else 7
+
+
+class DashboardView(LoginRequiredMixin, TemplateView):
+    template_name = "menu/dashboard.html"
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        days = _safe_days(self.request.GET.get("hari"))
+        today = timezone.localdate()
+        start = today - timedelta(days=days - 1)
+        paid = Order.objects.filter(status=Order.Status.PAID)
+
+        def summary(day):
+            agg = paid.filter(created_at__date=day).aggregate(
+                count=Count("id"), revenue=Sum("total")
+            )
+            return {"count": agg["count"] or 0, "revenue": agg["revenue"] or 0}
+
+        today_stats = summary(today)
+        yesterday_stats = summary(today - timedelta(days=1))
+        items_today = (
+            OrderItem.objects.filter(
+                order__status=Order.Status.PAID, order__created_at__date=today
+            ).aggregate(qty=Sum("quantity"))["qty"]
+            or 0
+        )
+        if yesterday_stats["revenue"]:
+            delta = round(
+                (today_stats["revenue"] - yesterday_stats["revenue"])
+                * 100
+                / yesterday_stats["revenue"]
+            )
+        else:
+            delta = None
+        avg_today = (
+            today_stats["revenue"] // today_stats["count"] if today_stats["count"] else 0
+        )
+
+        ctx.update(
+            {
+                "days": days,
+                "today": today_stats,
+                "items_today": items_today,
+                "avg_today": avg_today,
+                "delta": delta,
+            }
+        )
+
+        # Deret harian untuk grafik tren
+        rows = (
+            paid.filter(created_at__date__range=(start, today))
+            .annotate(day=TruncDate("created_at"))
+            .values("day")
+            .annotate(revenue=Sum("total"), count=Count("id"))
+            .order_by("day")
+        )
+        by_day = {row["day"]: row for row in rows}
+        labels, revenue_series, count_series = [], [], []
+        for i in range(days):
+            day = start + timedelta(days=i)
+            row = by_day.get(day, {})
+            labels.append(day.strftime("%d/%m"))
+            revenue_series.append(row.get("revenue") or 0)
+            count_series.append(row.get("count") or 0)
+
+        payment_labels = dict(Order.Payment.choices)
+        payments = [
+            {
+                "label": payment_labels.get(row["payment_method"], row["payment_method"]),
+                "count": row["count"],
+                "revenue": row["revenue"] or 0,
+            }
+            for row in paid.filter(created_at__date__range=(start, today))
+            .values("payment_method")
+            .annotate(count=Count("id"), revenue=Sum("total"))
+            .order_by("-revenue")
+        ]
+
+        hours = [
+            {"hour": row["hour"], "count": row["count"]}
+            for row in paid.filter(created_at__date__range=(start, today))
+            .annotate(
+                hour=ExtractHour("created_at", tzinfo=timezone.get_current_timezone())
+            )
+            .values("hour")
+            .annotate(count=Count("id"))
+            .order_by("hour")
+        ]
+
+        top_items = (
+            OrderItem.objects.filter(
+                order__status=Order.Status.PAID,
+                order__created_at__date__range=(start, today),
+            )
+            .values("name")
+            .annotate(
+                qty=Sum("quantity"),
+                revenue=Sum(
+                    ExpressionWrapper(
+                        F("price") * F("quantity"), output_field=IntegerField()
+                    )
+                ),
+            )
+            .order_by("-qty")[:5]
+        )
+
+        low_stock = (
+            MenuItem.objects.filter(is_available=True, stock__lte=5)
+            .select_related("category")
+            .order_by("stock", "name")[:5]
+        )
+
+        ctx.update(
+            {
+                "start": start,
+                "range_label": f"{start:%d/%m/%Y} – {today:%d/%m/%Y}",
+                "chart": {
+                    "labels": labels,
+                    "revenue": revenue_series,
+                    "count": count_series,
+                    "payment_labels": [p["label"] for p in payments],
+                    "payment_values": [p["revenue"] for p in payments],
+                },
+                "payments": payments,
+                "hours": hours,
+                "top_items": top_items,
+                "low_stock": low_stock,
+                "recent_orders": paid.select_related("cashier").order_by("-created_at")[:5],
+            }
+        )
+        return ctx
+
+
+# ============================ LAPORAN & EXPORT ==============================
+def _parse_range(request):
+    default_end = timezone.localdate()
+    default_start = default_end - timedelta(days=6)
+    try:
+        start = date.fromisoformat(request.GET.get("dari", ""))
+    except ValueError:
+        start = default_start
+    try:
+        end = date.fromisoformat(request.GET.get("sampai", ""))
+    except ValueError:
+        end = default_end
+    if start > end:
+        start, end = end, start
+    return start, end
+
+
+class ReportView(LoginRequiredMixin, TemplateView):
+    template_name = "menu/report.html"
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        start, end = _parse_range(self.request)
+        paid = Order.objects.filter(
+            status=Order.Status.PAID, created_at__date__range=(start, end)
+        )
+        totals = {
+            key: (value or 0)
+            for key, value in paid.aggregate(
+                count=Count("id"),
+                subtotal=Sum("subtotal"),
+                discount=Sum("discount_amount"),
+                service=Sum("service_amount"),
+                tax=Sum("tax_amount"),
+                revenue=Sum("total"),
+            ).items()
+        }
+        items_qty = (
+            OrderItem.objects.filter(order__in=paid).aggregate(qty=Sum("quantity"))["qty"]
+            or 0
+        )
+
+        daily = (
+            paid.annotate(day=TruncDate("created_at"))
+            .values("day")
+            .annotate(count=Count("id"), revenue=Sum("total"))
+            .order_by("-day")
+        )
+
+        item_revenue = ExpressionWrapper(
+            F("price") * F("quantity"), output_field=IntegerField()
+        )
+        by_menu = (
+            OrderItem.objects.filter(order__in=paid)
+            .values("name")
+            .annotate(qty=Sum("quantity"), revenue=Sum(item_revenue))
+            .order_by("-revenue")
+        )
+        by_category = (
+            OrderItem.objects.filter(order__in=paid)
+            .values("menu_item__category__name")
+            .annotate(qty=Sum("quantity"), revenue=Sum(item_revenue))
+            .order_by("-revenue")
+        )
+
+        payment_labels = dict(Order.Payment.choices)
+        by_payment = list(
+            paid.values("payment_method")
+            .annotate(count=Count("id"), revenue=Sum("total"))
+            .order_by("-revenue")
+        )
+        for row in by_payment:
+            row["label"] = payment_labels.get(row["payment_method"], row["payment_method"])
+
+        ctx.update(
+            {
+                "start": start,
+                "end": end,
+                "totals": totals,
+                "items_qty": items_qty,
+                "daily": daily,
+                "by_menu": by_menu,
+                "by_category": by_category,
+                "by_payment": by_payment,
+                "range_query": f"dari={start.isoformat()}&sampai={end.isoformat()}",
+            }
+        )
+        return ctx
+
+
+def _csv_response(filename):
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response.write("\ufeff")  # BOM agar Excel membaca UTF-8 dengan benar
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _csv_safe(value):
+    """Cegah CSV injection pada sel yang diawali karakter formula."""
+    text = "" if value is None else str(value)
+    if text.startswith(("=", "+", "-", "@")):
+        text = "'" + text
+    return text
+
+
+def _write_csv_row(writer, values):
+    writer.writerow([_csv_safe(v) for v in values])
+
+
+@login_required
+def export_orders_csv(request):
+    start, end = _parse_range(request)
+    orders = (
+        Order.objects.filter(
+            status=Order.Status.PAID, created_at__date__range=(start, end)
+        )
+        .select_related("cashier")
+        .order_by("created_at")
+    )
+    response = _csv_response(f"pesanan-{start.isoformat()}-{end.isoformat()}.csv")
+    writer = csv.writer(response)
+    _write_csv_row(
+        writer,
+        [
+            "No",
+            "Waktu",
+            "Pelanggan",
+            "Pembayaran",
+            "Subtotal",
+            "Diskon",
+            "Service",
+            "Pajak",
+            "Total",
+            "Kasir",
+            "Status",
+        ],
+    )
+    for order in orders:
+        _write_csv_row(
+            writer,
+            [
+                order.number,
+                timezone.localtime(order.created_at).strftime("%Y-%m-%d %H:%M"),
+                order.customer_name or "-",
+                order.get_payment_method_display(),
+                order.subtotal,
+                order.discount_amount,
+                order.service_amount,
+                order.tax_amount,
+                order.total,
+                order.cashier.get_username() if order.cashier else "-",
+                order.get_status_display(),
+            ],
+        )
+    return response
+
+
+@login_required
+def export_items_csv(request):
+    start, end = _parse_range(request)
+    items = (
+        OrderItem.objects.filter(
+            order__status=Order.Status.PAID,
+            order__created_at__date__range=(start, end),
+        )
+        .select_related("order")
+        .order_by("order__created_at", "id")
+    )
+    response = _csv_response(f"item-pesanan-{start.isoformat()}-{end.isoformat()}.csv")
+    writer = csv.writer(response)
+    _write_csv_row(writer, ["No", "Waktu", "Menu", "Jumlah", "Harga", "Subtotal"])
+    for item in items:
+        _write_csv_row(
+            writer,
+            [
+                item.order.number,
+                timezone.localtime(item.order.created_at).strftime("%Y-%m-%d %H:%M"),
+                item.name,
+                item.quantity,
+                item.price,
+                item.subtotal,
+            ],
+        )
+    return response

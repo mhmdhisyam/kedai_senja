@@ -1,0 +1,148 @@
+{% extends "menu/base.html" %}
+{% load menu_extras %}
+{% block title %}Laporan{% endblock %}
+
+{% block content %}
+<section class="page-head">
+  <div>
+    <h1>Laporan penjualan</h1>
+    <p class="lede">Rekap pesanan lunas dari {{ start|date:"j M Y" }} sampai {{ end|date:"j M Y" }}.</p>
+  </div>
+  <form class="range-form" method="get">
+    <div class="field">
+      <label for="dari">Dari</label>
+      <input class="input" id="dari" type="date" name="dari" value="{{ start|date:'Y-m-d' }}">
+    </div>
+    <div class="field">
+      <label for="sampai">Sampai</label>
+      <input class="input" id="sampai" type="date" name="sampai" value="{{ end|date:'Y-m-d' }}">
+    </div>
+    <button class="btn btn--secondary btn--sm" type="submit">Terapkan</button>
+  </form>
+</section>
+
+<dl class="stats">
+  <div class="stat"><dt>Pesanan lunas</dt><dd>{{ totals.count }}</dd></div>
+  <div class="stat"><dt>Item terjual</dt><dd>{{ items_qty }}</dd></div>
+  <div class="stat"><dt>Subtotal</dt><dd>{{ totals.subtotal|rupiah }}</dd></div>
+  <div class="stat"><dt>Pendapatan</dt><dd>{{ totals.revenue|rupiah }}</dd></div>
+</dl>
+
+<div class="report-actions">
+  <a class="btn btn--primary" href="{% url 'menu:export_orders' %}?{{ range_query }}">Unduh CSV pesanan</a>
+  <a class="btn btn--secondary" href="{% url 'menu:export_items' %}?{{ range_query }}">Unduh CSV item</a>
+</div>
+
+<div class="dash-grid">
+  <section class="panel">
+    <h2>Rincian harga</h2>
+    <ul class="dash-list">
+      <li><span>Subtotal</span><span>{{ totals.subtotal|rupiah }}</span></li>
+      <li><span>Diskon</span><span>−{{ totals.discount|rupiah }}</span></li>
+      <li><span>Service</span><span>{{ totals.service|rupiah }}</span></li>
+      <li><span>Pajak</span><span>{{ totals.tax|rupiah }}</span></li>
+      <li><strong>Pendapatan</strong><strong>{{ totals.revenue|rupiah }}</strong></li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>Metode pembayaran</h2>
+    <ul class="dash-list">
+      {% for row in by_payment %}
+        <li>
+          <span>{{ row.label }}</span>
+          <span>{{ row.revenue|rupiah }} <small>· {{ row.count }}×</small></span>
+        </li>
+      {% empty %}
+        <li class="dash-empty">Belum ada transaksi.</li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Rekap harian</h2>
+  {% if daily %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Tanggal</th>
+            <th scope="col" class="num">Pesanan</th>
+            <th scope="col" class="num">Pendapatan</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in daily %}
+            <tr>
+              <td>{{ row.day|date:"j M Y" }}</td>
+              <td data-label="Pesanan" class="num">{{ row.count }}</td>
+              <td data-label="Pendapatan" class="num">{{ row.revenue|rupiah }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="dash-empty">Belum ada pesanan lunas pada rentang ini.</p>
+  {% endif %}
+</section>
+
+<div class="dash-grid">
+  <section class="panel">
+    <h2>Per menu</h2>
+    {% if by_menu %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Menu</th>
+              <th scope="col" class="num">Terjual</th>
+              <th scope="col" class="num">Omzet</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in by_menu %}
+              <tr>
+                <td>{{ row.name }}</td>
+                <td data-label="Terjual" class="num">{{ row.qty }}</td>
+                <td data-label="Omzet" class="num">{{ row.revenue|rupiah }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="dash-empty">Belum ada data.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Per kategori</h2>
+    {% if by_category %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">Kategori</th>
+              <th scope="col" class="num">Terjual</th>
+              <th scope="col" class="num">Omzet</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in by_category %}
+              <tr>
+                <td>{{ row.menu_item__category__name|default:"(tanpa kategori)" }}</td>
+                <td data-label="Terjual" class="num">{{ row.qty }}</td>
+                <td data-label="Omzet" class="num">{{ row.revenue|rupiah }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="dash-empty">Belum ada data.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
